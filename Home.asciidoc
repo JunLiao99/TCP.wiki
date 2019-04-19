@@ -1,0 +1,246 @@
+Welcome to the TCP wiki!
+TCP_server_in_car_v2
+
+import cv2
+import socket
+import threading
+import numpy as np
+import time
+from TCP_common import tcp_common
+from image_modle import imgmain, putText
+
+class tcp_server(tcp_common):
+    def __init__(self, ip, port):
+        super().__init__(ip, port)
+        self.server_init = super().create_sock_server()
+
+    def send_camera_image(self, connection):
+        try:
+            # Get for camera image
+            cap = cv2.VideoCapture('challenge.mp4')
+            cap1 = cv2.VideoCapture('challenge.mp4')
+            cap2 = cv2.VideoCapture('challenge.mp4')
+            # Check if camera opened successfully
+            if (cap.isOpened()== False):
+                print("Error opening video stream or file")
+
+            # Read until video is completed
+            while(cap.isOpened()):
+                # Capture frame-by-frame
+                ret, frame = cap.read()
+                ret1, frame1 = cap1.read()
+                ret2, frame2 = cap2.read()
+                if ret == True:
+                    frameE = imgmain(frame, frame1, frame2)
+                    encode_param=[int(cv2.IMWRITE_JPEG_QUALITY),90]
+                    result, imgencode = cv2.imencode('.jpg', frameE, encode_param)
+                    data = np.array(imgencode)
+
+                    time_data = str(int(round(time.time() * 1000)))
+                    time_data = bytes(time_data, encoding = "utf8")
+                    connection.send(str(len(time_data)).ljust(16).encode())
+                    connection.send(time_data)
+
+                    str_data = data.tostring()
+                    connection.send(str(len(str_data)).ljust(16).encode())
+                    connection.send(str_data)
+
+                    print('-'*50, '傳送節')
+                    print(''*50, '傳送節')
+                    print(str(len(str_data)).ljust(16).encode())
+                    print(''*50, '傳送節')
+                    print('-'*50, '傳送節')
+
+                else:
+                    connection.send(str(0).ljust(16).encode())
+
+        except socket.error as e:
+            print('Send camera image fail. Error {}'.format(e))
+        else:
+            # When everything done, release the video capture object
+            cap.release()
+            connection.close()
+
+    def handle_connection(self):
+        try:
+            # Server listen
+            self.server_init.listen(5)
+
+            # Waiting connection
+            while True:
+                # socket server on
+                conn, addr = self.server_init.accept()
+
+                if conn:
+                    threading.Thread(target=self.send_camera_image, args=(conn,)).start()
+
+        except Exception as e:
+            print('Handdle connection fail server. Error {}'.format(e))
+
+
+if __name__ == '__main__':
+    a = tcp_server('10.42.47.216', 12345)
+    a.handle_connection()
+    # main()
+
+
+TCP_client_in_cloudserver_v2
+
+import cv2
+import socket
+import threading
+import numpy as np
+import time
+from TCP_common import tcp_common
+import image_modle
+from image_modle import putText
+delayTime = '0'
+
+class tcp_server(tcp_common):
+    def __init__(self, ip, port):
+        super().__init__(ip, port)
+        self.client_init = super().create_sock_client()
+
+    def recieve_camera_image(self, connection):
+        try:
+            # get recieve length for get each buffer size of an image
+            length = super().receiveall(connection, 16)
+            print('length',int(length))
+            
+            # If length is 0, server transmit means complete
+            if int(length) == 0:
+                return False
+            elif int(length) == 13:
+                # calculate the transmission time
+                stringData = super().receiveall(self.client_init, int(length))
+                # print(str(stringData, encoding = "utf-8"))
+                print( str( int(round(time.time() * 1000)) - int(str(stringData, encoding = "utf-8")) ) + 'ms' )
+                global delayTime
+                if (int(round(time.time() * 1000) % 10 == 0)):
+                    delayTime = str( int(round(time.time() * 1000)) - int(str(stringData, encoding = "utf-8")) ) + 'ms' 
+                return True
+            else:
+                # Base on recv size to get each img 
+                stringData = super().receiveall(self.client_init, int(length))
+                # creat matrix for data
+                data = np.fromstring(stringData, dtype='uint8')
+                # decode the image
+                decimg = cv2.imdecode(data,1)
+                decimg = putText(decimg, delayTime)
+                cv2.imshow('CLIENT2',decimg)
+
+                if cv2.waitKey(1) &0xFF ==ord('q'):
+                    return False
+
+                return True
+        except Exception as e:
+            print('Recieve camera image fail. Error {}'.format(e))
+            cv2.destroyAllWindows()
+            return False
+        else:
+            cv2.destroyAllWindows()
+            return False
+
+    def handle_connection(self):
+        try:
+            # set var to handle client receive status
+            complete_transmit = True
+
+            # Connect to server
+            while complete_transmit is True:
+                complete_transmit = self.recieve_camera_image(self.client_init)
+
+        except Exception as e:
+            print('Handdle connection client fail. Error {}'.format(e))
+        else:
+            self.client_init.shutdown(socket.SHUT_RDWR)
+            self.client_init.close()
+            print('Client close')
+
+
+if __name__ == '__main__':
+    a = tcp_server('10.42.47.216', 12345)
+    a.handle_connection()
+    # main()
+
+
+image model
+
+import cv2
+import numpy as np
+import time
+
+def addtion(im,im1,im2):
+    image = im
+    image1 = im1
+    image2 = im2
+    height = 240
+    width = 960
+    output = np.zeros((height, width, 3))
+    output[0:240, 0:320 ] = image
+    output[0:240, 320:640 ] = image1
+    output[0:240, 640:960 ] = image2
+    return output
+
+def imgmain(prev, prev1, prev2):
+        prev = cv2.resize(prev,(320,240))
+        prev1 = cv2.resize(prev1,(320,240))
+        prev2 = cv2.resize(prev2,(320,240))
+        img = addtion(prev, prev1, prev2)
+        return img
+        
+def putText(cap, text):
+        cv2.putText(cap, text, (40, 50), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 2)
+        return cap
+
+TCP_common
+import socket
+import sys
+
+class tcp_common():
+    def __init__(self, rm_ip, rm_port):
+        self.ip = rm_ip
+        self.port = rm_port
+
+    # count buffer due to socket recv size, break 16 to count size
+    def receiveall(self, sock, count):
+        # set buffer
+        buf = b''
+        while count:
+            newbuf = sock.recv(count)
+            if not newbuf: return None
+            buf += newbuf
+            count -= len(newbuf)
+        return buf
+
+    def create_sock_server(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind((self.ip, self.port))
+        except Exception as e:
+            print('Bind failed. Error {}'.format(e))
+            sys.exit()
+        else:
+            print('Socket create')
+            return s
+        finally:
+            pass
+
+    def create_sock_client(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.connect((self.ip, self.port))
+        except Exception as e:
+            print('Connect Server failed. Error {}'.format(e))
+            sys.exit()
+        else:
+            print('Connect to server')
+            return s
+        finally:
+            pass
+
+if __name__ == '__main__':
+    pass
+    # a = tcp_common(socket.gethostname(), 12346)
+    # s = a.create_sock_server()
+    # s.listen(5)
